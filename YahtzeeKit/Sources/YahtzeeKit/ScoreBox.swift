@@ -7,7 +7,7 @@
 
 import Foundation
 
-public struct ScoreBox: Codable {
+public struct ScoreBox: Codable, Equatable {
     public let scoreType: ScoreType
     public var value: Int?
     public var possibleValue: Int?

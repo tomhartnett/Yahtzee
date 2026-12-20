@@ -5,84 +5,144 @@
 //  Created by Tom Hartnett on 10/20/24.
 //
 
+import RealityKit
 import SwiftUI
 import YahtzeeKit
 
-struct DiceRollingView: UIViewControllerRepresentable {
+struct DiceRollingView: View {
     let game: Game
 
-    class Coordinator: DiceViewControllerDelegate {
-        var parent: DiceRollingView
+    @Environment(\.self) private var environment
 
-        weak var viewController: DiceViewController?
-        var shouldSkipNextDisplayUpdate = false
+    @State private var scene: DiceScene?
+    @State private var isSceneReady = false
+    @State private var rollTask: Task<Void, Never>?
 
-        init(_ parent: DiceRollingView) {
-            self.parent = parent
+    var body: some View {
+        RealityView { content in
+            content.camera = .virtual
+
+            let scene = DiceScene()
+            scene.setBackground(backgroundColor, isDark: environment.colorScheme == .dark)
+            content.add(scene.root)
+            self.scene = scene
         }
-
-        func didToggleDieHold(_ slot: YahtzeeKit.DieSlot, isHeld: Bool) {
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                parent.game.diceAction = .toggleDieHold
-                parent.game.diceCup.hold(slot)
-            }
+        .onChange(of: backgroundColor) {
+            scene?.setBackground(backgroundColor, isDark: environment.colorScheme == .dark)
         }
-
-        func rollingDidComplete(_ dice: DiceValues, score: ScoreBox?) {
-            if parent.game.isOpponentTurn {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-                    guard let score else { return }
-                    self?.parent.game.opponentScore(score: score, values: dice)
-                    self?.parent.game.isRollInProgress = false
-                    self?.parent.game.diceAction = nil
+        .gesture(
+            SpatialTapGesture()
+                .targetedToAnyEntity()
+                .onEnded { tap in
+                    guard let die = tap.entity as? DieEntity else { return }
+                    toggleHold(die.slot)
                 }
-            } else {
-                DispatchQueue.main.async { [weak self] in
-                    self?.parent.game.playerScorecard.evaluate(dice)
-                    self?.parent.game.isRollInProgress = false
-                    self?.shouldSkipNextDisplayUpdate = true
-                    self?.parent.game.diceAction = nil
-
-                    if dice.isYahtzee {
-                        self?.viewController?.runDiceAnimation(.inlineBump)
-                    }
-
-                    self?.parent.game.autoScoreFinalTurnIfNeeded()
+        )
+        .task {
+            // Entities can't be animated until they have been added to the view's scene.
+            while scene?.root.scene == nil {
+                do {
+                    try await Task.sleep(for: .milliseconds(10))
+                } catch {
+                    return
                 }
             }
+
+            // The cup holds the player's dice, which shouldn't appear during the opponent's turn.
+            if !game.isOpponentTurn {
+                scene?.display(game.diceCup, animated: false)
+            }
+            isSceneReady = true
+            performDiceAction()
+        }
+        .onChange(of: game.diceAction) {
+            performDiceAction()
+        }
+        .onChange(of: game.diceCup) {
+            // A roll changes the cup too, but is animated by its action.
+            if case .rollDice = game.diceAction { return }
+            performDiceAction()
+        }
+        .onDisappear {
+            // An interrupted roll is still the game's current action, so it plays again next time.
+            rollTask?.cancel()
         }
     }
 
-    func makeUIViewController(context: Context) -> DiceViewController {
-        let viewController = DiceViewController()
-        viewController.delegate = context.coordinator
-        context.coordinator.viewController = viewController
-        viewController.loadViewIfNeeded()
-        viewController.displayDice(game.diceCup)
-        return viewController
+    private var backgroundColor: UIColor {
+        UIColor(cgColor: Color(.systemBackground).resolve(in: environment).cgColor)
     }
 
-    func updateUIViewController(_ uiViewController: DiceViewController, context: Context) {
-        uiViewController.loadViewIfNeeded()
+    private func performDiceAction() {
+        guard isSceneReady, let scene else { return }
 
         switch game.diceAction {
         case .resetDice:
-            uiViewController.resetDice()
+            scene.reset()
         case .rollDice(let values, let score):
-            uiViewController.rollDice(values, score: score)
-        case .toggleDieHold:
-            uiViewController.displayDice(game.diceCup)
-        case .none:
-            guard !context.coordinator.shouldSkipNextDisplayUpdate else {
-                context.coordinator.shouldSkipNextDisplayUpdate = false
-                return
-            }
-            uiViewController.displayDice(game.diceCup)
+            scene.roll(values)
+            completeRoll(values, score: score)
+        case .toggleDieHold, .none:
+            scene.display(game.diceCup, animated: true)
         }
     }
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator(self)
+    private func toggleHold(_ slot: DieSlot) {
+        guard !game.isOpponentTurn else { return }
+
+        game.diceAction = .toggleDieHold
+        game.diceCup.hold(slot)
     }
+
+    /// Updates the game once the dice have stopped rolling.
+    private func completeRoll(_ dice: DiceValues, score: ScoreBox?) {
+        rollTask?.cancel()
+        rollTask = Task {
+            do {
+                try await Task.sleep(for: DiceScene.rollDuration)
+
+                if game.isOpponentTurn {
+                    // Give the player time to see what the opponent rolled.
+                    try await Task.sleep(for: .seconds(1))
+                }
+            } catch {
+                return
+            }
+
+            rollDidComplete(dice, score: score)
+        }
+    }
+
+    private func rollDidComplete(_ dice: DiceValues, score: ScoreBox?) {
+        if game.isOpponentTurn {
+            guard let score else { return }
+            game.opponentScore(score: score, values: dice)
+            game.isRollInProgress = false
+            game.diceAction = nil
+        } else {
+            game.playerScorecard.evaluate(dice)
+            game.isRollInProgress = false
+            game.diceAction = nil
+
+            if dice.isYahtzee {
+                scene?.bump()
+            }
+
+            game.autoScoreFinalTurnIfNeeded()
+        }
+    }
+}
+
+#Preview {
+    @Previewable @State var game = {
+        let game = Game.previewSample
+        game.diceCup.roll(DiceValues(.one, .two, .three, .four, .five))
+        game.diceCup.hold(.two)
+        game.diceCup.hold(.five)
+        game.diceAction = nil
+        return game
+    }()
+
+    DiceRollingView(game: game)
+        .aspectRatio(3, contentMode: .fit)
 }

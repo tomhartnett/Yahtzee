@@ -8,7 +8,7 @@
 import Foundation
 import YahtzeeKit
 
-enum DiceAction: Codable {
+enum DiceAction: Codable, Equatable {
     case toggleDieHold
     case resetDice
     case rollDice(DiceValues, ScoreBox?)

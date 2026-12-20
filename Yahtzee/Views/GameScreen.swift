@@ -219,15 +219,24 @@ private extension GameScreen {
         }
     }
 
-    @ViewBuilder
     var middleContent: some View {
-        if isGameOverViewVisible {
-            GameOverView(outcome: gameOutcome)
-        } else if let turn = game.opponentLastTurn {
-            OpponentTurnView(turn: turn)
-        } else {
+        ZStack {
+            // Hide the dice rather than removing them. A RealityView that is removed and then added back
+            // to the same screen doesn't render anything.
             DiceRollingView(game: game)
+                .opacity(isDiceRollingViewVisible ? 1 : 0)
+                .allowsHitTesting(isDiceRollingViewVisible)
+
+            if isGameOverViewVisible {
+                GameOverView(outcome: gameOutcome)
+            } else if let turn = game.opponentLastTurn {
+                OpponentTurnView(turn: turn)
+            }
         }
+    }
+
+    var isDiceRollingViewVisible: Bool {
+        !isGameOverViewVisible && game.opponentLastTurn == nil
     }
 
     var controlsFooter: some View {
