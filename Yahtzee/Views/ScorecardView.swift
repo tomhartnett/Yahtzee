@@ -49,7 +49,7 @@ struct ScorecardView: View {
                     opponentTotal: opponentScorecard.upperTotal
                 )
 
-                UpperBonusRowView(
+                BonusRowView(
                     playerTotal: playerScorecard.upperBonus,
                     opponentTotal: opponentScorecard.upperBonus
                 )
@@ -90,6 +90,11 @@ struct ScorecardView: View {
                     playerTotal: playerScorecard.lowerTotal,
                     opponentTotal: opponentScorecard.lowerTotal
                 )
+
+                BonusRowView(
+                    playerTotal: playerScorecard.yahtzeeBonus,
+                    opponentTotal: opponentScorecard.yahtzeeBonus
+                )
             }
         }
     }
@@ -124,7 +129,8 @@ extension ScorecardView {
         }
     }
 
-    struct UpperBonusRowView: View {
+    /// The upper section bonus, or the Yahtzee bonus (100 for each extra Yahtzee). Blank until earned.
+    struct BonusRowView: View {
         @Environment(\EnvironmentValues.layoutMetrics) private var layoutMetrics
 
         var playerTotal: Int
@@ -163,6 +169,8 @@ private extension Scorecard {
         scorecard.score(ScoreBox(scoreType: .fours, value: 12, possibleValue: nil))
         scorecard.score(ScoreBox(scoreType: .fives, value: 15, possibleValue: nil))
         scorecard.score(ScoreBox(scoreType: .sixes, value: 18, possibleValue: nil))
+        scorecard.score(ScoreBox(scoreType: .yahtzee, value: 50, possibleValue: nil))
+        scorecard.yahtzeeBonusCount = 2
         return scorecard
     }
 
